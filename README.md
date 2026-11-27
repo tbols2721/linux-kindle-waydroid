@@ -1,0 +1,73 @@
+# Linux Kindle Waydroid
+
+Run the Android Kindle app in a resizable X11 window on Linux. Kindle handles sign-in, downloads, and reading. The launcher runs Weston on a private TigerVNC display. The viewer connects through a local Unix socket. Both servers disable network listeners.
+
+## Tested configuration
+
+| Component | Reference build |
+| --- | --- |
+| Host | Ubuntu 24.04 LTS, ARM64-only CPU, XFCE on X11 |
+| Android | Waydroid 1.6.3, Android 13 (SDK 33), LineageOS 20 GAPPS, MAINLINE vendor |
+| Desktop | Weston 13.0.0, TigerVNC 1.13.1, GTK-VNC 1.3.1, python3-gbinder 1.3.1 |
+| Kindle | Android 8.160.1.0, version code 1286555211, arm64-v8a |
+
+The viewer checks for SDK 33 before calling the Android window manager. The reference images and codec fix target ARM64-only machines. An x86-64 installation needs its own Android images and compatible Kindle build and has yet to be verified.
+
+## Install on a fresh ARM64-only host
+
+1. Enable the official Waydroid package repository for Ubuntu. The host kernel needs Android Binder support. Set up the packages from an X11 desktop session. [Waydroid installation guide](https://docs.waydro.id/usage/install-on-desktops)
+
+   ```bash
+   sudo apt update
+   sudo apt install waydroid weston tigervnc-standalone-server xauth xdotool util-linux \
+       python3-gi python3-gbinder gir1.2-gtk-3.0 gir1.2-gtk-vnc-2.0 e2fsprogs curl unzip
+   ```
+
+2. From this checkout, download the reference system and vendor images into a new directory. The script checks the upstream archive hashes and the extracted image hashes before it publishes the pair to that directory. The install commands below are for a fresh Waydroid installation. [Waydroid image installation](https://docs.waydro.id/faq/using-custom-waydroid-images)
+
+   ```bash
+   ./fetch-images.sh "$HOME/kindle-waydroid-images"
+   sudo install -d /etc/waydroid-extra/images
+   sudo install -m 0644 "$HOME/kindle-waydroid-images/"{system,vendor}.img /etc/waydroid-extra/images/
+   sudo waydroid init -s GAPPS
+   sudo ./configure-codecs.py --apply
+   sudo systemctl enable --now waydroid-container
+   ```
+
+   The tested vendor image advertises an unavailable OMX service. Kindle can hang during codec discovery even when reading silently. The configuration script checks the vendor hash, removes that declaration from a local manifest overlay, enables Codec2 and refreshes Waydroid offline. Running `./configure-codecs.py` alone checks the configuration. Close Waydroid before applying it.
+
+3. Install the desktop entry as your regular user. Keep the checkout at its installed path. Close any other Waydroid session, then open Android for first-time setup.
+
+   ```bash
+   ./install-desktop.py
+   ./launch-kindle-android.sh --setup
+   ```
+
+4. Install **Amazon Kindle** from Google Play inside Android. If you already have a trusted, compatible standalone APK, run `waydroid app install /path/to/Kindle.apk` in a second terminal while the setup window is open. The SHA-256 of the standalone reference APK is `0163539149e17f25d469ce37982116b9fc54f94f5d63d1a85c79ab142ad54b04`. Play may deliver a different build. The project distributes only the launcher and setup files. [Amazon Kindle on Google Play](https://play.google.com/store/apps/details?id=com.amazon.kindle) · [Waydroid Play certification, if prompted](https://docs.waydro.id/faq/google-play-certification)
+
+5. Close the setup window and open **Kindle for Android** from the desktop menu. Sign in inside the app. Closing the reader stops its dedicated Waydroid session.
+
+## Reading and resizing
+
+Weston's physical display stays fixed during each session. The viewer asks Android to lay out the app for the Linux window and uses Android's reported display bounds to keep the toolbar, navigation and pointer aligned. It saves the window size under `$XDG_STATE_HOME/kindle-android` or `~/.local/state/kindle-android`.
+
+For native-pixel text after a height change, close and reopen the reader. Width changes at the saved height can retain native pixels immediately. Kindle preserves the shape of fixed-layout pages. In the tested fixed-layout book, double-clicking text zoomed to 2× and double-clicking again restored the full page.
+
+## Copy and paste
+
+The bridge transfers plain text between the desktop clipboard and the local Waydroid clipboard when you use a shortcut in the reader. It keeps clipboard contents out of project files and logs.
+
+| Action | In the focused reader window |
+| --- | --- |
+| Paste Linux text into an Android text field | Press **Ctrl+V**. |
+| Use Android's Paste menu | Press **Ctrl+Shift+V**, then choose **Paste** in Android. |
+| Copy selected Android text to Linux | Press **Ctrl+C**, then paste into a Linux app. |
+| Export text copied with an Android menu | Choose **Copy** in Android, then press **Ctrl+Shift+C**. |
+
+Copy availability depends on the Android app and the book. The bridge uses Waydroid's clipboard interface and supports UTF-8 text up to 900,000 bytes per paste.
+
+## Verify a rebuild
+
+- Open a downloaded book, turn a page, and resize the window. Check that the reader stays responsive and the entire top toolbar and bottom page controls remain visible.
+- Reopen at the new height and confirm that small text stays sharp. Test a double-click on a fixed-layout page if the edition supports zoom.
+- In an editable field such as Android Settings search, paste a sample such as `café λ` from Linux. Select it, copy it back, and compare the result. Use sample text for the check.

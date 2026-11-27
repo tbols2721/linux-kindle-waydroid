@@ -1,0 +1,10 @@
+# This repository contains source and documentation only.
+*
+!/.gitignore
+!/README.md
+!/configure-codecs.py
+!/install-desktop.py
+!/kindle-android-viewer.py
+!/launch-kindle-android.sh
+!/reader_clipboard.py
+!/fetch-images.sh
