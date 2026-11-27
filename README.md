@@ -53,6 +53,10 @@ Weston's physical display stays fixed during each session. The viewer asks Andro
 
 For native-pixel text after a height change, close and reopen the reader. Width changes at the saved height can retain native pixels immediately. Kindle preserves the shape of fixed-layout pages. In the tested fixed-layout book, double-clicking text zoomed to 2× and double-clicking again restored the full page.
 
+The reader enables Android’s persistent **Stay awake while plugged in** setting. Waydroid reports virtual AC power, so the Android display can stay awake when you leave the window idle. Screen blanking is also disabled on the reader’s private X server. Your Linux desktop controls its own monitor and suspend timers.
+
+If an Android package update stops Kindle while the reader window is open, run `waydroid app launch com.amazon.kindle` to reopen it in the existing session.
+
 ## Copy and paste
 
 The bridge transfers plain text between the desktop clipboard and the local Waydroid clipboard when you use a shortcut in the reader. It keeps clipboard contents out of project files and logs.

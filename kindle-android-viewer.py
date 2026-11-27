@@ -95,6 +95,19 @@ class AndroidWindowManager:
         if self.size() != target:
             self.call(self.SET_FORCED_DISPLAY_SIZE, *target)
 
+    def keep_android_awake(self):
+        remote, status = self.manager.get_service_sync("waydroidplatform")
+        if status or not remote:
+            raise RuntimeError("Waiting for the Waydroid platform service")
+        client = gbinder.Client(remote, "lineageos.waydroid.IPlatform")
+        request = client.new_request()
+        request.append_int32(2)  # Settings.Global
+        request.append_string16("stay_on_while_plugged_in")
+        request.append_int32(1 | 2 | 4)  # AC, USB, wireless
+        reply, status = client.transact_sync_reply(11, request)  # settingsPutInt
+        if status or reply is None or reply.init_reader().read_int32() != (True, 0):
+            raise RuntimeError("Could not enable Android's stay-awake setting")
+
     def physical_bounds(self, frame):
         # Read the same display projection Android uses to map pointer input.
         # The requested WindowManager scaling mode can differ from this result.
@@ -209,6 +222,7 @@ class ReaderViewport(Gtk.Overlay):
         try:
             if self.manager is None:
                 self.manager = AndroidWindowManager()
+                self.manager.keep_android_awake()
                 # Request native pixels. DisplayManager reports the actual result.
                 self.manager.call(self.manager.SET_FORCED_DISPLAY_SCALING_MODE, 1)
             if change_size:

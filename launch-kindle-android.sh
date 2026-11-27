@@ -48,7 +48,7 @@ trap 'exit 0' INT TERM HUP
 cookie=$(mcookie)
 touch "$work/Xauthority"
 xauth -q -f "$work/Xauthority" source - <<< "add :0 . $cookie"
-Xtigervnc -displayfd 3 -auth "$work/Xauthority" -nolisten tcp -geometry "${width}x${height}" \
+Xtigervnc -displayfd 3 -auth "$work/Xauthority" -nolisten tcp -s 0 -geometry "${width}x${height}" \
     -depth 24 -SecurityTypes None -rfbport -1 -UseIPv4=0 -UseIPv6=0 \
     -rfbunixpath "$work/vnc.sock" -AcceptSetDesktopSize=0 -AlwaysShared \
     3>"$work/display" 9>&- &
