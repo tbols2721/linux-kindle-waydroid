@@ -3,16 +3,25 @@ set -euo pipefail
 umask 077
 
 case ${1:-} in
-    "") android_action=(app launch com.amazon.kindle) ;;
+    ""|--reopen) android_action=(app launch com.amazon.kindle) ;;
     --setup) android_action=(show-full-ui) ;;
-    *) echo "Usage: $0 [--setup]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--setup|--reopen]" >&2; exit 2 ;;
 esac
 
 runtime="${XDG_RUNTIME_DIR:?}/kindle-reader"
 install -d -m 700 "$runtime"
 exec 9>"$runtime/launcher.lock"
 if ! flock -n 9; then
-    xdotool search --onlyvisible --name '^Kindle for Android$' windowactivate 2>/dev/null || true
+    if [[ ${1:-} == --reopen ]]; then
+        # Target the running reader's compositor. During startup its original
+        # launcher is already responsible for starting Android.
+        socket_name=$(waydroid status | awk '$1 == "Wayland" && $2 == "display:" {print $3}')
+        if [[ $socket_name =~ ^kindle-session\.[[:alnum:]]+$ &&
+              -S "$runtime/${socket_name#kindle-}/vnc.sock" && -S "$XDG_RUNTIME_DIR/$socket_name" ]]; then
+            WAYLAND_DISPLAY="$socket_name" waydroid "${android_action[@]}" 9>&-
+        fi
+    fi
+    xdotool search --name '^Kindle for Android$' windowactivate 2>/dev/null || true
     exit 0
 fi
 

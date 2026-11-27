@@ -55,7 +55,7 @@ For native-pixel text after a height change, close and reopen the reader. Width 
 
 The reader enables Android’s persistent **Stay awake while plugged in** setting. Waydroid reports virtual AC power, so the Android display can stay awake when you leave the window idle. Screen blanking is also disabled on the reader’s private X server. Your Linux desktop controls its own monitor and suspend timers.
 
-If an Android package update stops Kindle while the reader window is open, run `waydroid app launch com.amazon.kindle` to reopen it in the existing session.
+If Kindle closes or the reader window goes black, choose **Applications → Office → Reopen Kindle** in XFCE. Other desktops can expose **Reopen Kindle** in the **Kindle for Android** launcher's actions menu. This brings Kindle back in the current Android session. If the reader is closed, the action starts it normally. After updating an existing checkout, run `./install-desktop.py` to install the menu change.
 
 ## Copy and paste
 

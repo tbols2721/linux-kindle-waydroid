@@ -13,13 +13,23 @@ def exec_argument(path):
 
 
 launcher = Path(__file__).resolve().with_name("launch-kindle-android.sh")
+command = exec_argument(launcher)
 data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
 entry = data / "applications/kindle-android.desktop"
 entry.parent.mkdir(parents=True, exist_ok=True)
 entry.write_text(
     "[Desktop Entry]\nType=Application\nName=Kindle for Android\n"
     "Comment=Read Kindle books in the local Android app\n"
-    f"Exec={exec_argument(launcher)}\nIcon=waydroid\nTerminal=false\n"
-    "Categories=Office;Viewer;\n"
+    f"Exec={command}\nIcon=waydroid\nTerminal=false\n"
+    "Categories=Office;Viewer;\nActions=Reopen;\n"
+    "\n[Desktop Action Reopen]\nName=Reopen Kindle\n"
+    f"Exec={command} --reopen\n"
 )
-print("Installed the Kindle for Android menu entry.")
+# The classic XFCE applications menu hides Desktop Action groups.
+entry.with_name("kindle-android-reopen.desktop").write_text(
+    "[Desktop Entry]\nType=Application\nName=Reopen Kindle\n"
+    "Comment=Bring the Android Kindle app back to the reader window\n"
+    f"Exec={command} --reopen\nIcon=waydroid\nTerminal=false\n"
+    "Categories=Office;Viewer;\nOnlyShowIn=XFCE;\n"
+)
+print("Installed the Kindle for Android launcher and Reopen Kindle action.")
