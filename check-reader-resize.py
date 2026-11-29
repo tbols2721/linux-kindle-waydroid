@@ -150,6 +150,8 @@ def main():
             target = tuple(max(240, n) for n in target)
             run("xdotool", "windowsize", window, *target)
             check_size(label, window, weston, private, expected=target)
+        run("xdotool", "windowsize", window, *original)
+        check_size("Back to the original size", window, weston, private, expected=original)
     finally:
         try:
             if original is not None:
