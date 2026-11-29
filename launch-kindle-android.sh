@@ -9,20 +9,66 @@ case ${1:-} in
 esac
 
 runtime="${XDG_RUNTIME_DIR:?}/kindle-reader"
+project=$(dirname "$(realpath "$0")")
 install -d -m 700 "$runtime"
 exec 9>"$runtime/launcher.lock"
-if ! flock -n 9; then
-    if [[ ${1:-} == --reopen ]]; then
-        # Target the running reader's compositor. During startup its original
-        # launcher is already responsible for starting Android.
-        socket_name=$(waydroid status | awk '$1 == "Wayland" && $2 == "display:" {print $3}')
-        if [[ $socket_name =~ ^kindle-session\.[[:alnum:]]+$ &&
-              -S "$runtime/${socket_name#kindle-}/vnc.sock" && -S "$XDG_RUNTIME_DIR/$socket_name" &&
-              ! -e "$runtime/${socket_name#kindle-}/starting" ]]; then
-            WAYLAND_DISPLAY="$socket_name" waydroid "${android_action[@]}" 9>&-
+active_display() {
+    timeout -k 1 3 waydroid status | awk '$1 == "Wayland" && $2 == "display:" {print $3}'
+}
+# Wait for consecutive matching samples. Some Android activities take focus briefly.
+wait_for_value() {
+    local end=$((SECONDS + $1)) required=$2 expected=$3 value matches=0
+    shift 3
+    while (( SECONDS < end )); do
+        if [[ -n ${android_pid:-} ]] && ! kill -0 "$android_pid" 2>/dev/null; then return 1; fi
+        if value=$(timeout -k 1 3 "$@" 2>/dev/null) && [[ $value == "$expected" ]]; then
+            matches=$((matches + 1))
+            if (( matches >= required )); then return 0; fi
+        else
+            matches=0
+        fi
+        sleep 0.5
+    done
+    return 1
+}
+focus_probe=(/usr/bin/python3 "$project/reader_android.py" focus)
+open_window() {
+    local previous current
+    if [[ $1 == recover && ${android_action[0]} == app ]]; then
+        previous=$(timeout -k 1 3 "${focus_probe[@]}" 2>/dev/null) || previous=
+        if [[ $previous != com.amazon.kindle ]]; then
+            # Replace the inactive app surface so it will accept future resizes.
+            timeout -k 1 5 waydroid show-full-ui || true
+            timeout -k 1 15 waydroid "${android_action[@]}" || return 1
+            if wait_for_value 5 4 com.amazon.kindle "${focus_probe[@]}"; then return 0; fi
+            current=$(timeout -k 1 3 "${focus_probe[@]}" 2>/dev/null) || current=
+            # If the old task took focus back, bring Kindle forward once more.
+            # Leave a new permission or sign-in activity available for input.
+            if [[ $current == "$previous" || $current == com.android.launcher3 ]]; then
+                timeout -k 1 15 waydroid "${android_action[@]}" || return 1
+                wait_for_value 6 4 com.amazon.kindle "${focus_probe[@]}"
+                return $?
+            fi
+            return 0
         fi
     fi
+    timeout -k 1 15 waydroid "${android_action[@]}"
+}
+if ! flock -n 9; then
     xdotool search --name '^Kindle for Android$' windowactivate 2>/dev/null || true
+    if [[ ${1:-} != --setup ]]; then
+        socket_name=$(active_display)
+        if [[ $socket_name =~ ^kindle-session\.[[:alnum:]]+$ &&
+              -S "$runtime/${socket_name#kindle-}/vnc.sock" && -S "$XDG_RUNTIME_DIR/$socket_name" ]]; then
+            work="$runtime/${socket_name#kindle-}"
+            if [[ ! -e "$work/starting" ]]; then
+                export WAYLAND_DISPLAY="$socket_name"
+                open_window recover 9>&-
+            elif [[ $(<"$work/starting") == *-failed ]]; then
+                touch "$work/retry"
+            fi
+        fi
+    fi
     exit 0
 fi
 
@@ -31,7 +77,7 @@ if waydroid status | grep -Eq '^Session:[[:space:]]+RUNNING'; then
     exit 1
 fi
 
-viewer="$(dirname "$(realpath "$0")")/kindle-android-viewer.py"
+viewer="$project/kindle-android-viewer.py"
 # Start both displays at the saved size. The viewer updates them after a resize.
 geometry=$(/usr/bin/python3 "$viewer" --output-geometry)
 [[ $geometry =~ ^([0-9]+)x([0-9]+)$ ]]
@@ -39,7 +85,21 @@ width=${BASH_REMATCH[1]}
 height=${BASH_REMATCH[2]}
 work=$(mktemp -d "$runtime/session.XXXXXX")
 background_prop=persist.waydroid.no_background_subsurface
+restart_session=75
 pids=()
+stop_android() {
+    if [[ $(active_display) == "$socket_name" ]]; then
+        if [[ -f "$work/background-prop" ]]; then
+            timeout -k 1 3 waydroid prop set "$background_prop" "$(<"$work/background-prop")" || true
+        fi
+        timeout -k 1 6 waydroid session stop >/dev/null 2>&1 || true
+    fi
+    if kill "$android_pid" 2>/dev/null; then
+        timeout 4 tail --pid="$android_pid" -s 0.1 -f /dev/null || kill -KILL "$android_pid" 2>/dev/null || true
+    fi
+    wait "$android_pid" 2>/dev/null || true
+    unset android_pid
+}
 cleanup() {
     trap - EXIT INT TERM HUP
     if [[ -n ${startup_pid:-} ]]; then
@@ -48,14 +108,11 @@ cleanup() {
     fi
     # Stop Android before disconnecting its display. Keep the user's app data.
     if [[ -n ${android_pid:-} ]]; then
-        if [[ -f "$work/background-prop" ]]; then
-            timeout 3 waydroid prop set "$background_prop" "$(<"$work/background-prop")" || true
-        fi
-        waydroid session stop >/dev/null 2>&1 || true
+        stop_android
     fi
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
     wait || true
-    rm -f -- "$work/Xauthority" "$work/vnc.sock" "$work/display" "$work/starting" "$work/background-prop"
+    rm -f -- "$work/Xauthority" "$work/vnc.sock" "$work/display" "$work/starting"{,.tmp} "$work/background-prop" "$work/retry"
     rmdir -- "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -94,33 +151,70 @@ for ((i=0; i<100; i++)); do
 done
 [[ -S "$XDG_RUNTIME_DIR/$socket_name" ]]
 
-touch "$work/starting"
-WAYLAND_DISPLAY="$socket_name" waydroid session start 9>&- &
-android_pid=$!
-pids+=("$android_pid")
-/usr/bin/python3 "$viewer" "$work/vnc.sock" 9>&- &
-pids+=("$!")
-
-(
-    export WAYLAND_DISPLAY="$socket_name"
-    until [[ $(timeout 3 waydroid prop get sys.boot_completed 2>/dev/null) == 1 ]]; do sleep 0.5; done
+set_stage() {
+    printf '%s\n' "$1" > "$work/starting.tmp"
+    mv -f -- "$work/starting.tmp" "$work/starting"
+}
+await_retry() {
+    set_stage "$1"
+    until [[ -e "$work/retry" ]]; do sleep 0.25; done
+    if [[ $1 == boot-failed ]]; then set_stage boot; else set_stage opening; fi
+    rm -f -- "$work/retry"
+}
+configure_surface() {
     # Waydroid reads this property when it creates a window. A separate
     # background surface keeps its initial size when the book is resized.
-    previous=$(waydroid prop get "$background_prop")
+    local previous
+    previous=$(timeout -k 1 3 waydroid prop get "$background_prop") || return 1
     if [[ $previous != true ]]; then
-        printf '%s\n' "$previous" > "$work/background-prop"
-        waydroid prop set "$background_prop" true
-        if [[ $(waydroid prop get "$background_prop") != true ]]; then
-            echo "Could not enable the resizable Waydroid surface." >&2
-            exit 1
+        if [[ ! -f "$work/background-prop" ]]; then
+            printf '%s\n' "$previous" > "$work/background-prop" || return 1
         fi
+        timeout -k 1 3 waydroid prop set "$background_prop" true &&
+            [[ $(timeout -k 1 3 waydroid prop get "$background_prop") == true ]]
     fi
-    rm -f -- "$work/starting"
-    exec waydroid "${android_action[@]}"
-) 9>&- &
-startup_pid=$!
-wait -n -p finished "${pids[@]}" "$startup_pid"
-if [[ $finished == "$startup_pid" ]]; then
-    unset startup_pid
-    wait -n "${pids[@]}"
+}
+open_ui() {
+    local attempt=start
+    export WAYLAND_DISPLAY="$socket_name"
+    if ! wait_for_value 60 1 1 waydroid prop get sys.boot_completed || [[ $(active_display) != "$socket_name" ]]; then
+        await_retry boot-failed
+        return "$restart_session"
+    fi
+    while kill -0 "$android_pid" 2>/dev/null; do
+        set_stage opening
+        if ! configure_surface; then
+            await_retry display-failed
+        elif open_window "$attempt" && wait_for_value 15 "${ready_probe[@]}"; then
+            rm -f -- "$work/starting"
+            return 0
+        else
+            await_retry open-failed
+            attempt=recover
+        fi
+    done
+    return "$restart_session"
+}
+if [[ ${1:-} == --setup ]]; then
+    ready_probe=(1 Waydroid waydroid prop get waydroid.active_apps)
+else
+    ready_probe=(4 com.amazon.kindle "${focus_probe[@]}")
 fi
+set_stage boot
+/usr/bin/python3 "$viewer" "$work/vnc.sock" "${1:-}" 9>&- &
+pids+=("$!")
+while true; do
+    WAYLAND_DISPLAY="$socket_name" waydroid session start 9>&- &
+    android_pid=$!
+    open_ui 9>&- &
+    startup_pid=$!
+    result=0
+    wait -n -p finished "${pids[@]}" "$startup_pid" || result=$?
+    [[ $finished == "$startup_pid" ]] || exit "$result"
+    unset startup_pid
+    if (( result == 0 )); then break; fi
+    if (( result != restart_session )); then exit "$result"; fi
+    set_stage boot
+    stop_android
+done
+wait -n "${pids[@]}" "$android_pid"

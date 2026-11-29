@@ -57,7 +57,9 @@ For the reader session, the launcher sets `persist.waydroid.no_background_subsur
 
 The reader enables Android’s persistent **Stay awake while plugged in** setting. Waydroid reports virtual AC power, so the Android display can stay awake when you leave the window idle. Screen blanking is also disabled on the reader’s private X server. Your Linux desktop controls its own monitor and suspend timers.
 
-If Kindle closes or the reader window goes black, choose **Applications → Office → Reopen Kindle** in XFCE. Other desktops can expose **Reopen Kindle** in the **Kindle for Android** launcher's actions menu. This brings Kindle back in the current Android session. If the reader is closed, the action starts it normally. After updating an existing checkout, run `./install-desktop.py` to install the menu change.
+If the reader goes black or Android returns to its home screen, open **Kindle for Android** from the desktop menu again. You may briefly see the Android interface while the launcher restores Kindle in the same session. The **Reopen Kindle** action also works.
+
+During startup the reader shows **Starting Android**, then **Opening Kindle**. If Android fails to finish booting within about a minute, **Retry** restarts Android in the same reader window. After the launch command finishes, the reader waits up to 15 seconds for Kindle to take focus. If display setup or opening Kindle fails, **Retry** tries again in the open session. You can use Android permission and sign-in screens while the notice is visible.
 
 ## Copy and paste
 
@@ -73,6 +75,8 @@ The bridge transfers plain text between the desktop clipboard and the local Wayd
 Copy availability depends on the Android app and the book. The bridge uses Waydroid's clipboard interface and supports UTF-8 text up to 900,000 bytes per paste.
 
 ## Verify a rebuild
+
+With the reader open on your X11 desktop, run `./check-reader-resize.py`. This live test requires `gir1.2-wnck-3.0`. It maximizes and restores the window, then checks portrait and landscape sizes. At each step it compares the desktop window, TigerVNC, Weston and Android. It moves the pointer to two positions and checks their coordinates on the private display. Let the test control the pointer until it finishes. It restores the window and pointer afterward.
 
 - Open a downloaded book, turn a page, and resize the window. Check that the reader stays responsive and the entire top toolbar and bottom page controls remain visible.
 - Change the height, maximize the reader, then restore it. Confirm that small text becomes sharp after each resize. Test a double-click on a fixed-layout page if the edition supports zoom.

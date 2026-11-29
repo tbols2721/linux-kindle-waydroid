@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-import configparser
 import logging
 import os
 import socket
@@ -16,6 +15,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkVnc", "2.0")
 from gi.repository import Gdk, GLib, Gtk, GtkVnc
+from reader_android import service_manager
 from reader_clipboard import ReaderClipboard
 
 
@@ -48,13 +48,7 @@ class AndroidWindowManager:
     SET_FORCED_DISPLAY_SCALING_MODE = 14
 
     def __init__(self):
-        config = configparser.ConfigParser()
-        config.read("/var/lib/waydroid/waydroid.cfg")
-        settings = config["waydroid"]
-        self.manager = gbinder.ServiceManager(
-            "/dev/" + settings["binder"], settings["service_manager_protocol"],
-            settings["binder_protocol"],
-        )
+        self.manager = service_manager()
         if not self.manager.is_present():
             raise RuntimeError("Waiting for Android")
         remote, status = self.manager.get_service_sync("window")
@@ -184,6 +178,52 @@ class ReaderDisplay(GtkVnc.Display):
         return False
 
 
+class StartupNotice(Gtk.Frame):
+    def __init__(self, session_dir, setup):
+        super().__init__()
+        self.session_dir = session_dir
+        app = "Android setup" if setup else "Kindle"
+        self.messages = {
+            "boot": "Starting Android…",
+            "opening": f"Opening {app}…",
+            "boot-failed": "Android did not finish starting.",
+            "display-failed": "Android could not configure the reader display.",
+            "open-failed": f"{app} did not open.",
+        }
+        self.stage = None
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_valign(Gtk.Align.START)
+        self.set_margin_top(12)
+        self.get_style_context().add_class("app-notification")
+        row = Gtk.Box(spacing=12, margin=8)
+        self.label = Gtk.Label()
+        self.label.set_line_wrap(True)
+        row.pack_start(self.label, True, True, 0)
+        self.retry = Gtk.Button.new_with_label("Retry")
+        self.retry.connect("clicked", self.request_retry)
+        row.pack_start(self.retry, False, False, 0)
+        self.add(row)
+
+    def request_retry(self, button):
+        (self.session_dir / "retry").touch()
+        button.set_sensitive(False)
+
+    def refresh(self):
+        try:
+            stage = (self.session_dir / "starting").read_text().strip()
+        except FileNotFoundError:
+            self.hide()
+            return False
+        if stage != self.stage:
+            self.stage = stage
+            self.label.set_text(self.messages.get(stage, self.messages["boot"]))
+            self.retry.set_visible(stage.endswith("-failed"))
+        # The launcher can fail again between two GTK updates.
+        if self.retry.get_visible():
+            self.retry.set_sensitive(not (self.session_dir / "retry").exists())
+        return True
+
+
 def main():
     window = Gtk.Window(title="Kindle for Android")
     width, height, _, _ = launch_geometry()
@@ -193,7 +233,11 @@ def main():
     vnc_socket = Path(sys.argv[1])
     display = ReaderDisplay(vnc_socket.parent)
     ReaderClipboard(window, display)
-    window.add(display)
+    overlay = Gtk.Overlay()
+    overlay.add(display)
+    notice = StartupNotice(vnc_socket.parent, "--setup" in sys.argv[2:])
+    overlay.add_overlay(notice)
+    window.add(overlay)
     window.connect("delete-event", display.remember_size)
     window.connect("destroy", lambda *_: Gtk.main_quit())
     display.connect("vnc-disconnected", lambda *_: window.destroy())
@@ -202,6 +246,8 @@ def main():
         if not display.open_fd(connection.detach()):
             raise RuntimeError("Could not open the local Kindle display")
     window.show_all()
+    if notice.refresh():
+        GLib.timeout_add(200, notice.refresh)
     display.grab_focus()
     threading.Thread(target=prepare_android, daemon=True).start()
     Gtk.main()

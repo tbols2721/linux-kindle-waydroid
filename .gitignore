@@ -7,4 +7,6 @@
 !/kindle-android-viewer.py
 !/launch-kindle-android.sh
 !/reader_clipboard.py
+!/reader_android.py
+!/check-reader-resize.py
 !/fetch-images.sh
