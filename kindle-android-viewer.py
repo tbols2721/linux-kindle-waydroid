@@ -2,11 +2,11 @@
 import configparser
 import logging
 import os
-import re
 import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import gbinder
@@ -22,6 +22,12 @@ from reader_clipboard import ReaderClipboard
 WINDOW_STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "kindle-android/window-size"
 
 
+def output_size(width, height, factor):
+    # Weston 13's X11 backend accepts 128 through 8192 pixels on each axis.
+    scale = min(factor, 8192 / width, 8192 / height)
+    return max(128, round(width * scale)), max(128, round(height * scale))
+
+
 def launch_geometry():
     display = Gdk.Display.get_default()
     monitor = display.get_primary_monitor() or display.get_monitor(0)
@@ -33,16 +39,12 @@ def launch_geometry():
     except (OSError, ValueError):
         width, height = 1080, 900
     width, height = min(width, area.width), min(height, area.height)
-    factor = monitor.get_scale_factor()
-    # Android fills one axis of its fixed physical display. Matching the
-    # client height avoids resampling even if the user changes the width.
-    return width, height, monitor.get_geometry().width * factor, height * factor
+    return width, height, *output_size(width, height, monitor.get_scale_factor())
 
 
 class AndroidWindowManager:
     # Android 13 IWindowManager.aidl. Check the SDK before using its method numbers.
-    GET_BASE_DISPLAY_SIZE = 7
-    SET_FORCED_DISPLAY_SIZE = 8
+    CLEAR_FORCED_DISPLAY_SIZE = 9
     SET_FORCED_DISPLAY_SCALING_MODE = 14
 
     def __init__(self):
@@ -65,11 +67,6 @@ class AndroidWindowManager:
         if sdk != "33":
             raise RuntimeError(f"Expected Android 13, got SDK {sdk!r}")
         self.client = gbinder.Client(remote, "android.view.IWindowManager")
-        remote, status = self.manager.get_service_sync("display")
-        if status or not remote:
-            raise RuntimeError("Waiting for Android DisplayManager")
-        # Android's standard Binder DUMP_TRANSACTION has no interface header.
-        self.display_service = gbinder.Client(remote, [])
 
     def call(self, method, *args):
         request = self.client.new_request()
@@ -83,17 +80,6 @@ class AndroidWindowManager:
         ok, exception = reader.read_int32()
         if not ok or exception:
             raise RuntimeError(f"WindowManager returned exception {exception}")
-        return [reader.read_int32()[1] for _ in range(reader.bytes_remaining() // 4)]
-
-    def size(self):
-        present, width, height = self.call(self.GET_BASE_DISPLAY_SIZE)
-        if not present or min(width, height) <= 0:
-            raise RuntimeError("Android has no active display")
-        return width, height
-
-    def resize(self, target):
-        if self.size() != target:
-            self.call(self.SET_FORCED_DISPLAY_SIZE, *target)
 
     def keep_android_awake(self):
         remote, status = self.manager.get_service_sync("waydroidplatform")
@@ -108,101 +94,81 @@ class AndroidWindowManager:
         if status or reply is None or reply.init_reader().read_int32() != (True, 0):
             raise RuntimeError("Could not enable Android's stay-awake setting")
 
-    def physical_bounds(self, frame):
-        # Read the same display projection Android uses to map pointer input.
-        # The requested WindowManager scaling mode can differ from this result.
-        with os.fdopen(os.memfd_create("kindle-display", os.MFD_CLOEXEC), "w+b") as output:
-            request = self.display_service.new_request()
-            writer = request.init_writer()
-            writer.append_fd(output.fileno())
-            writer.append_int32(0)  # No dump arguments
-            _, status = self.display_service.transact_sync_reply(0x5F444D50, request)
-            if status:
-                raise RuntimeError(f"Could not read the Android display ({status})")
-            output.seek(0)
-            for line in output:
-                if line.lstrip().startswith(b"mViewports="):
-                    break
-            else:
-                raise RuntimeError("Waiting for Android display viewports")
-        for viewport in re.findall(rb"DisplayViewport\{([^}]+)\}", line):
-            if b"valid=true, isActive=true, displayId=0," not in viewport:
-                continue
-            match = re.search(
-                rb"orientation=(\d),.*?physicalFrame=Rect\((\d+), (\d+) - (\d+), (\d+)\), "
-                rb"deviceWidth=(\d+), deviceHeight=(\d+)", viewport,
-            )
-            if match:
-                rotation, left, top, right, bottom, width, height = map(int, match.groups())
-                # The input viewport uses rotated coordinates. Weston uses the
-                # physical output's native coordinates.
-                for _ in range(rotation):
-                    left, top, right, bottom = height - bottom, left, height - top, right
-                    width, height = height, width
-                if ((width, height) == frame and 0 <= left < right <= width
-                        and 0 <= top < bottom <= height):
-                    return left, top, right, bottom
-        raise RuntimeError("Waiting for the default Android display projection")
+
+def prepare_android():
+    # The desktop can resize while Android boots. Keep Binder waits off the GTK thread.
+    last_error = None
+    while True:
+        try:
+            manager = AndroidWindowManager()
+            manager.keep_android_awake()
+            # Earlier readers saved a forced logical size. Let Android follow Weston.
+            manager.call(manager.CLEAR_FORCED_DISPLAY_SIZE)
+            return
+        except (RuntimeError, OSError, KeyError, subprocess.SubprocessError) as exc:
+            if str(exc) != last_error:
+                last_error = str(exc)
+                logging.warning("%s", exc)
+            time.sleep(1.5)
 
 
-class ReaderViewport(Gtk.Overlay):
-    def __init__(self, display):
+class ReaderDisplay(GtkVnc.Display):
+    def __init__(self, session_dir):
         super().__init__()
-        self.display = display
+        number = (session_dir / "display").read_text().strip()
+        self.x_env = dict(os.environ, DISPLAY=f":{number}", XAUTHORITY=str(session_dir / "Xauthority"))
         self.frame = None
-        self.bounds = None
-        self.applied_target = None
+        self.output = None
         self.timer = 0
-        self.busy = False
-        self.manager = None
-        self.last_error = None
         self.saved_size = None
-        self.add(Gtk.DrawingArea())
-        self.add_overlay(display)
-        self.connect("get-child-position", self.position_display)
+        self.set_force_size(False)
+        # GTK-VNC's automatic requests use GTK units. Request device pixels on HiDPI too.
+        self.set_allow_resize(False)
+        self.set_scaling(True)
+        self.set_keep_aspect_ratio(True)
+        self.connect("vnc-desktop-resize", self.frame_ready)
         self.connect("size-allocate", self.schedule_resize)
-        display.connect("vnc-desktop-resize", self.frame_ready)
-        GLib.timeout_add_seconds(2, self.refresh_projection)
+        self.connect("notify::scale-factor", self.schedule_resize)
+
+    def target_size(self):
+        return output_size(
+            self.get_allocated_width(), self.get_allocated_height(), self.get_scale_factor(),
+        )
 
     def frame_ready(self, display, width, height):
         self.frame = width, height
-        self.bounds = None
-        self.applied_target = None
         self.schedule_resize()
 
-    def target_size(self):
-        factor = self.get_scale_factor()
-        w = self.get_allocated_width() * factor
-        h = self.get_allocated_height() * factor
-        fw, fh = self.frame
-        # Keep the whole page inside the fixed output. Android requires at
-        # least 200 pixels per dimension.
-        scale = min(max(1, 200 / min(w, h)), fw / w, fh / h)
-        return max(200, round(w * scale)), max(200, round(h * scale))
-
     def schedule_resize(self, *_):
-        if self.frame and not self.busy and self.target_size() != self.applied_target:
+        if self.frame and self.get_mapped():
             if self.timer:
                 GLib.source_remove(self.timer)
-            self.timer = GLib.timeout_add(250, self.start_resize)
+            if self.frame == self.target_size():
+                self.timer = GLib.idle_add(self.fit_display)
+            else:
+                self.timer = GLib.timeout_add(350, self.fit_display)
 
-    def start_resize(self):
+    def fit_display(self):
         self.timer = 0
         target = self.target_size()
-        change_size = self.applied_target != target
-        self.busy = True
-        threading.Thread(
-            target=self.resize_android, args=(target, self.frame, change_size), daemon=True,
-        ).start()
-        return False
-
-    def refresh_projection(self):
-        # Android can change the projection when an activity opens, even if
-        # the host window has kept the same size.
-        if self.frame and not self.busy and not self.timer:
-            self.start_resize()
         self.remember_size()
-        return True
+        if self.frame != target:
+            # The desktop-resize event confirms the server accepted the request.
+            self.get_connection().set_size(*target)
+            self.timer = GLib.timeout_add(1500, self.fit_display)
+        elif self.output != target:
+            try:
+                # Only the reader's Weston window lives on this private X display.
+                subprocess.run(
+                    ["xdotool", "search", "--limit", "1", "--class", "^Weston Compositor$",
+                     "windowsize", *map(str, target)],
+                    env=self.x_env, check=True, timeout=2,
+                )
+                self.output = target
+            except (OSError, subprocess.SubprocessError) as exc:
+                logging.warning("Could not resize the private Weston window: %s", exc)
+                self.timer = GLib.timeout_add(1500, self.fit_display)
+        return False
 
     def remember_size(self, *_):
         size = self.get_allocated_width(), self.get_allocated_height()
@@ -217,58 +183,6 @@ class ReaderViewport(Gtk.Overlay):
                 logging.warning("Could not save the Kindle window size: %s", exc)
         return False
 
-    def resize_android(self, target, frame, change_size):
-        # Android can still be booting. Keep all Binder waits off the GTK thread.
-        try:
-            if self.manager is None:
-                self.manager = AndroidWindowManager()
-                self.manager.keep_android_awake()
-                # Request native pixels. DisplayManager reports the actual result.
-                self.manager.call(self.manager.SET_FORCED_DISPLAY_SCALING_MODE, 1)
-            if change_size:
-                self.manager.resize(target)
-            bounds = self.manager.physical_bounds(frame)
-            GLib.idle_add(self.resize_done, target, bounds, None)
-        except Exception as exc:
-            self.manager = None
-            GLib.idle_add(self.resize_done, target, None, str(exc))
-
-    def resize_done(self, target, bounds, error):
-        self.busy = False
-        if error:
-            if error != self.last_error:
-                logging.warning("%s", error)
-            self.last_error = error
-            self.timer = GLib.timeout_add(1500, self.start_resize)
-        else:
-            self.last_error = None
-            resized = target != self.applied_target
-            self.applied_target = target
-            if self.bounds != bounds:
-                self.bounds = bounds
-                self.queue_resize()
-            if self.target_size() != target:
-                self.schedule_resize()
-            elif resized:
-                # The display traversal may finish after WindowManager returns.
-                self.timer = GLib.timeout_add(150, self.start_resize)
-        return False
-
-    def position_display(self, overlay, child, rect):
-        w, h = self.get_allocated_width(), self.get_allocated_height()
-        rect.x, rect.y, rect.width, rect.height = 0, 0, w, h
-        if not self.frame or not self.bounds:
-            return True
-
-        fw, fh = self.frame
-        left, top, right, bottom = self.bounds
-        page_w, page_h = right - left, bottom - top
-        scale = min(w / page_w, h / page_h)
-        rect.width, rect.height = round(fw * scale), round(fh * scale)
-        rect.x = round((w - page_w * scale) / 2 - left * scale)
-        rect.y = round((h - page_h * scale) / 2 - top * scale)
-        return True
-
 
 def main():
     window = Gtk.Window(title="Kindle for Android")
@@ -276,23 +190,20 @@ def main():
     window.set_default_size(width, height)
     window.set_size_request(240, 240)
     window.set_icon_name("waydroid")
-    display = GtkVnc.Display()
-    display.set_force_size(False)
-    display.set_allow_resize(False)
-    display.set_scaling(True)
-    display.set_keep_aspect_ratio(True)
+    vnc_socket = Path(sys.argv[1])
+    display = ReaderDisplay(vnc_socket.parent)
     ReaderClipboard(window, display)
-    viewport = ReaderViewport(display)
-    window.add(viewport)
-    window.connect("delete-event", viewport.remember_size)
+    window.add(display)
+    window.connect("delete-event", display.remember_size)
     window.connect("destroy", lambda *_: Gtk.main_quit())
     display.connect("vnc-disconnected", lambda *_: window.destroy())
     with socket.socket(socket.AF_UNIX) as connection:
-        connection.connect(sys.argv[1])
+        connection.connect(str(vnc_socket))
         if not display.open_fd(connection.detach()):
             raise RuntimeError("Could not open the local Kindle display")
     window.show_all()
     display.grab_focus()
+    threading.Thread(target=prepare_android, daemon=True).start()
     Gtk.main()
 
 
@@ -301,6 +212,7 @@ if __name__ == "__main__":
         _, _, width, height = launch_geometry()
         print(f"{width}x{height}")
     elif sys.argv[1:] == ["--restore-scaling"]:
+        # A launcher already running during an update uses this on exit.
         manager = AndroidWindowManager()
         manager.call(manager.SET_FORCED_DISPLAY_SCALING_MODE, 0)
     else:

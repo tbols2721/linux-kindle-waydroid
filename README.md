@@ -49,9 +49,11 @@ The viewer checks for SDK 33 before calling the Android window manager. The refe
 
 ## Reading and resizing
 
-Weston's physical display stays fixed during each session. The viewer asks Android to lay out the app for the Linux window and uses Android's reported display bounds to keep the toolbar, navigation and pointer aligned. It saves the window size under `$XDG_STATE_HOME/kindle-android` or `~/.local/state/kindle-android`.
+Drag a window edge or maximize the reader. When you pause the drag, the viewer resizes the private TigerVNC display and Weston to the window's size in physical pixels. Android then lays out the page at that resolution. The book stays open. Text can look soft during the drag. Weston supports up to 8192 pixels per axis. Larger windows scale to fit.
 
-For native-pixel text after a height change, close and reopen the reader. Width changes at the saved height can retain native pixels immediately. Kindle preserves the shape of fixed-layout pages. In the tested fixed-layout book, double-clicking text zoomed to 2× and double-clicking again restored the full page.
+The reader saves the window size under `$XDG_STATE_HOME/kindle-android` or `~/.local/state/kindle-android`. Kindle preserves the shape of fixed-layout pages. In the tested fixed-layout book, double-clicking text zoomed to 2× and double-clicking again restored the full page.
+
+For the reader session, the launcher sets `persist.waydroid.no_background_subsurface=true` before opening the Android window. This lets the window return to its original size after you maximize it. The launcher restores the previous property value when you close the reader.
 
 The reader enables Android’s persistent **Stay awake while plugged in** setting. Waydroid reports virtual AC power, so the Android display can stay awake when you leave the window idle. Screen blanking is also disabled on the reader’s private X server. Your Linux desktop controls its own monitor and suspend timers.
 
@@ -73,5 +75,5 @@ Copy availability depends on the Android app and the book. The bridge uses Waydr
 ## Verify a rebuild
 
 - Open a downloaded book, turn a page, and resize the window. Check that the reader stays responsive and the entire top toolbar and bottom page controls remain visible.
-- Reopen at the new height and confirm that small text stays sharp. Test a double-click on a fixed-layout page if the edition supports zoom.
+- Change the height, maximize the reader, then restore it. Confirm that small text becomes sharp after each resize. Test a double-click on a fixed-layout page if the edition supports zoom.
 - In an editable field such as Android Settings search, paste a sample such as `café λ` from Linux. Select it, copy it back, and compare the result. Use sample text for the check.

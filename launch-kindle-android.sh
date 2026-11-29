@@ -17,7 +17,8 @@ if ! flock -n 9; then
         # launcher is already responsible for starting Android.
         socket_name=$(waydroid status | awk '$1 == "Wayland" && $2 == "display:" {print $3}')
         if [[ $socket_name =~ ^kindle-session\.[[:alnum:]]+$ &&
-              -S "$runtime/${socket_name#kindle-}/vnc.sock" && -S "$XDG_RUNTIME_DIR/$socket_name" ]]; then
+              -S "$runtime/${socket_name#kindle-}/vnc.sock" && -S "$XDG_RUNTIME_DIR/$socket_name" &&
+              ! -e "$runtime/${socket_name#kindle-}/starting" ]]; then
             WAYLAND_DISPLAY="$socket_name" waydroid "${android_action[@]}" 9>&-
         fi
     fi
@@ -31,23 +32,30 @@ if waydroid status | grep -Eq '^Session:[[:space:]]+RUNNING'; then
 fi
 
 viewer="$(dirname "$(realpath "$0")")/kindle-android-viewer.py"
-# Match the last reading height. Keep Weston fixed while the viewer resizes.
+# Start both displays at the saved size. The viewer updates them after a resize.
 geometry=$(/usr/bin/python3 "$viewer" --output-geometry)
 [[ $geometry =~ ^([0-9]+)x([0-9]+)$ ]]
 width=${BASH_REMATCH[1]}
 height=${BASH_REMATCH[2]}
 work=$(mktemp -d "$runtime/session.XXXXXX")
+background_prop=persist.waydroid.no_background_subsurface
 pids=()
 cleanup() {
     trap - EXIT INT TERM HUP
+    if [[ -n ${startup_pid:-} ]]; then
+        kill "$startup_pid" 2>/dev/null || true
+        wait "$startup_pid" 2>/dev/null || true
+    fi
     # Stop Android before disconnecting its display. Keep the user's app data.
     if [[ -n ${android_pid:-} ]]; then
-        timeout 4 /usr/bin/python3 "$viewer" --restore-scaling 2>/dev/null || true
+        if [[ -f "$work/background-prop" ]]; then
+            timeout 3 waydroid prop set "$background_prop" "$(<"$work/background-prop")" || true
+        fi
         waydroid session stop >/dev/null 2>&1 || true
     fi
     for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
     wait || true
-    rm -f -- "$work/Xauthority" "$work/vnc.sock" "$work/display"
+    rm -f -- "$work/Xauthority" "$work/vnc.sock" "$work/display" "$work/starting" "$work/background-prop"
     rmdir -- "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -59,7 +67,7 @@ touch "$work/Xauthority"
 xauth -q -f "$work/Xauthority" source - <<< "add :0 . $cookie"
 Xtigervnc -displayfd 3 -auth "$work/Xauthority" -nolisten tcp -s 0 -geometry "${width}x${height}" \
     -depth 24 -SecurityTypes None -rfbport -1 -UseIPv4=0 -UseIPv6=0 \
-    -rfbunixpath "$work/vnc.sock" -AcceptSetDesktopSize=0 -AlwaysShared \
+    -rfbunixpath "$work/vnc.sock" -AcceptSetDesktopSize=1 -AlwaysShared \
     3>"$work/display" 9>&- &
 x_pid=$!
 pids+=("$x_pid")
@@ -86,9 +94,33 @@ for ((i=0; i<100; i++)); do
 done
 [[ -S "$XDG_RUNTIME_DIR/$socket_name" ]]
 
-WAYLAND_DISPLAY="$socket_name" waydroid "${android_action[@]}" 9>&- &
+touch "$work/starting"
+WAYLAND_DISPLAY="$socket_name" waydroid session start 9>&- &
 android_pid=$!
 pids+=("$android_pid")
 /usr/bin/python3 "$viewer" "$work/vnc.sock" 9>&- &
 pids+=("$!")
-wait -n "${pids[@]}"
+
+(
+    export WAYLAND_DISPLAY="$socket_name"
+    until [[ $(timeout 3 waydroid prop get sys.boot_completed 2>/dev/null) == 1 ]]; do sleep 0.5; done
+    # Waydroid reads this property when it creates a window. A separate
+    # background surface keeps its initial size when the book is resized.
+    previous=$(waydroid prop get "$background_prop")
+    if [[ $previous != true ]]; then
+        printf '%s\n' "$previous" > "$work/background-prop"
+        waydroid prop set "$background_prop" true
+        if [[ $(waydroid prop get "$background_prop") != true ]]; then
+            echo "Could not enable the resizable Waydroid surface." >&2
+            exit 1
+        fi
+    fi
+    rm -f -- "$work/starting"
+    exec waydroid "${android_action[@]}"
+) 9>&- &
+startup_pid=$!
+wait -n -p finished "${pids[@]}" "$startup_pid"
+if [[ $finished == "$startup_pid" ]]; then
+    unset startup_pid
+    wait -n "${pids[@]}"
+fi
