@@ -10,3 +10,6 @@
 !/reader_android.py
 !/check-reader-resize.py
 !/fetch-images.sh
+!/allow-docker-forwarding.sh
+!/install-arm-translation.sh
+!/install-kindle-apk.py

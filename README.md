@@ -4,14 +4,14 @@ Run the Android Kindle app in a resizable X11 window on Linux. Kindle handles si
 
 ## Tested configuration
 
-| Component | Reference build |
-| --- | --- |
-| Host | Ubuntu 24.04 LTS, ARM64-only CPU, XFCE on X11 |
-| Android | Waydroid 1.6.3, Android 13 (SDK 33), LineageOS 20 GAPPS, MAINLINE vendor |
-| Desktop | Weston 13.0.0, TigerVNC 1.13.1, GTK-VNC 1.3.1, python3-gbinder 1.3.1 |
-| Kindle | Android 8.160.1.0, version code 1286555211, arm64-v8a |
+| Component | ARM64 reference build | x86-64 build |
+| --- | --- | --- |
+| Host | Ubuntu 24.04 LTS, ARM64-only CPU, XFCE on X11 | Debian 13, AMD x86-64 CPU, XFCE on X11, Docker installed |
+| Android | Waydroid 1.6.3, Android 13 (SDK 33), LineageOS 20 GAPPS, MAINLINE vendor | Waydroid 1.6.3, Android 13 (SDK 33), LineageOS 20 GAPPS x86_64 (20260927), MAINLINE vendor, libndk 0.2.3 |
+| Desktop | Weston 13.0.0, TigerVNC 1.13.1, GTK-VNC 1.3.1, python3-gbinder 1.3.1 | Weston 14.0.2, TigerVNC 1.15.0, GTK-VNC 1.5.0, python3-gbinder 1.3.1 |
+| Kindle | Android 8.160.1.0, version code 1286555211, arm64-v8a | The same build, installed from a standalone APK |
 
-The viewer checks for SDK 33 before calling the Android window manager. The reference images and codec fix target ARM64-only machines. An x86-64 installation needs its own Android images and compatible Kindle build and has yet to be verified.
+The viewer checks for SDK 33 before calling the Android window manager. The reference images and codec fix target ARM64-only machines. Kindle ships only ARM builds, so an x86-64 host uses Waydroid's x86_64 images with ARM translation. See [Install on an x86-64 host](#install-on-an-x86-64-host). On the x86-64 build, Kindle starts, reaches the network and signs in. The live resize check has not yet been run there.
 
 ## Install on a fresh ARM64-only host
 
@@ -46,6 +46,54 @@ The viewer checks for SDK 33 before calling the Android window manager. The refe
 4. Install **Amazon Kindle** from Google Play inside Android. If you already have a trusted, compatible standalone APK, run `waydroid app install /path/to/Kindle.apk` in a second terminal while the setup window is open. The SHA-256 of the standalone reference APK is `0163539149e17f25d469ce37982116b9fc54f94f5d63d1a85c79ab142ad54b04`. Play may deliver a different build. The project distributes only the launcher and setup files. [Amazon Kindle on Google Play](https://play.google.com/store/apps/details?id=com.amazon.kindle) · [Waydroid Play certification, if prompted](https://docs.waydro.id/faq/google-play-certification)
 
 5. Close the setup window and open **Kindle for Android** from the desktop menu. Sign in inside the app. Closing the reader stops its dedicated Waydroid session.
+
+## Install on an x86-64 host
+
+Kindle's Android builds contain only ARM code. An ARM64 host runs them natively. On x86-64, Waydroid's x86_64 image runs them through Google's libndk translation. These steps need no Google account.
+
+1. Install the packages from step 1 above, plus the APK checking tools. The kernel needs Android Binder support; Debian's `binder_linux` module provides it.
+
+   ```bash
+   sudo apt install waydroid weston tigervnc-standalone-server xauth xdotool util-linux \
+       python3-gi python3-gbinder gir1.2-gtk-3.0 gir1.2-gtk-vnc-2.0 e2fsprogs curl unzip \
+       apksigner aapt
+   ```
+
+2. Initialize Waydroid with its official x86_64 images, which Waydroid downloads itself. Skip `fetch-images.sh` and `configure-codecs.py`; both target the ARM64 vendor image, and the codec hang did not occur on the x86_64 image.
+
+   ```bash
+   sudo waydroid init -s GAPPS
+   sudo systemctl enable --now waydroid-container
+   ```
+
+3. Add ARM translation. The script runs [waydroid_script](https://github.com/casualsnek/waydroid_script) at a pinned commit. That tool downloads libndk, checks its MD5, copies it into Waydroid's overlay directory and sets the native-bridge properties. `--remove` undoes it.
+
+   ```bash
+   sudo ./install-arm-translation.sh
+   ```
+
+4. If the host runs Docker, let Android traffic past Docker's firewall. Otherwise Kindle reports no internet connection. Docker drops forwarded packets, and Waydroid's own nftables accept rule cannot override that. The script accepts the `waydroid0` bridge in Docker's `DOCKER-USER` chain and reapplies the rules whenever Docker starts. `--remove` undoes it.
+
+   ```bash
+   sudo ./allow-docker-forwarding.sh
+   ```
+
+5. Install the desktop entry and open Android, as in step 3 above.
+
+   ```bash
+   ./install-desktop.py
+   ./launch-kindle-android.sh --setup
+   ```
+
+6. Download the Google Play edition of Kindle as a standalone APK. The tested file is version 8.160.1.0 (version code 1286555211, arm64-v8a) from APKMirror. Its SHA-256 is `0ba615b6547d92255e7f5ce1a690cec056c43cd022d3062b9af33fa72dfda1c9`. APKPure serves the Fire tablet edition, which Android refuses with `INSTALL_FAILED_DUPLICATE_PERMISSION`. With the setup window open, run:
+
+   ```bash
+   ./install-kindle-apk.py ~/Downloads/com.amazon.kindle_*.apk
+   ```
+
+   The script checks that Amazon's Kindle certificate signs the APK and that it is the Google Play edition. It checks that Android supports the APK's native code, then installs the app. `--check` only checks the file.
+
+7. Close the setup window and open **Kindle for Android** from the desktop menu. Sign in inside the app.
 
 ## Reading and resizing
 
