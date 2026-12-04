@@ -11,7 +11,7 @@ Run the Android Kindle app in a resizable X11 window on Linux. Kindle handles si
 | Desktop | Weston 13.0.0, TigerVNC 1.13.1, GTK-VNC 1.3.1, python3-gbinder 1.3.1 | Weston 14.0.2, TigerVNC 1.15.0, GTK-VNC 1.5.0, python3-gbinder 1.3.1 |
 | Kindle | Android 8.160.1.0, version code 1286555211, arm64-v8a | The same build, installed from a standalone APK |
 
-The viewer checks for SDK 33 before calling the Android window manager. The reference images and codec fix target ARM64-only machines. Kindle ships only ARM builds, so an x86-64 host uses Waydroid's x86_64 images with ARM translation. See [Install on an x86-64 host](#install-on-an-x86-64-host). On the x86-64 build, Kindle starts, reaches the network and signs in. The live resize check has not yet been run there.
+The viewer checks for SDK 33 before calling the Android window manager. The reference images and codec fix target ARM64-only machines. Kindle ships only ARM builds, so an x86-64 host uses Waydroid's x86_64 images with ARM translation. See [Install on an x86-64 host](#install-on-an-x86-64-host). On the x86-64 build, Kindle starts, reaches the network and signs in, and the live resize check passes.
 
 ## Install on a fresh ARM64-only host
 
