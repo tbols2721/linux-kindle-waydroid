@@ -32,10 +32,22 @@ wait_for_value() {
     return 1
 }
 focus_probe=(/usr/bin/python3 "$project/reader_android.py" focus)
+permission_prompt=com.android.permissioncontroller
 open_window() {
-    local previous current
+    local previous current end
     if [[ $1 == recover && ${android_action[0]} == app ]]; then
         previous=$(timeout -k 1 3 "${focus_probe[@]}" 2>/dev/null) || previous=
+        if [[ $previous == "$permission_prompt" ]]; then
+            # Waydroid draws nothing for an app task that holds only a
+            # permission prompt. Show it in the full UI until it is answered.
+            timeout -k 1 5 waydroid show-full-ui || true
+            end=$((SECONDS + 180))
+            while previous=$(timeout -k 1 3 "${focus_probe[@]}" 2>/dev/null) &&
+                  [[ $previous == "$permission_prompt" ]]; do
+                (( SECONDS < end )) || return 0
+                sleep 0.5
+            done
+        fi
         if [[ $previous != com.amazon.kindle ]]; then
             # Replace the inactive app surface so it will accept future resizes.
             timeout -k 1 5 waydroid show-full-ui || true

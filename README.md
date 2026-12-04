@@ -105,7 +105,7 @@ For the reader session, the launcher sets `persist.waydroid.no_background_subsur
 
 The reader enables Android’s persistent **Stay awake while plugged in** setting. Waydroid reports virtual AC power, so the Android display can stay awake when you leave the window idle. Screen blanking is also disabled on the reader’s private X server. Your Linux desktop controls its own monitor and suspend timers.
 
-If the reader goes black or Android returns to its home screen, open **Kindle for Android** from the desktop menu again. You may briefly see the Android interface while the launcher restores Kindle in the same session. The **Reopen Kindle** action also works.
+If the reader goes black or Android returns to its home screen, open **Kindle for Android** from the desktop menu again. You may briefly see the Android interface while the launcher restores Kindle in the same session. The **Reopen Kindle** action also works. If an Android permission prompt caused the black screen, the launcher shows the full Android interface so you can answer it, then restores Kindle.
 
 During startup the reader shows **Starting Android**, then **Opening Kindle**. If Android fails to finish booting within about a minute, **Retry** restarts Android in the same reader window. After the launch command finishes, the reader waits up to 15 seconds for Kindle to take focus. If display setup or opening Kindle fails, **Retry** tries again in the open session. You can use Android permission and sign-in screens while the notice is visible.
 
