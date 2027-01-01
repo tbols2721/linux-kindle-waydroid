@@ -129,3 +129,7 @@ With the reader open on your X11 desktop, run `./check-reader-resize.py`. This l
 - Open a downloaded book, turn a page, and resize the window. Check that the reader stays responsive and the entire top toolbar and bottom page controls remain visible.
 - Change the height, maximize the reader, then restore it. Confirm that small text becomes sharp after each resize. Test a double-click on a fixed-layout page if the edition supports zoom.
 - In an editable field such as Android Settings search, paste a sample such as `café λ` from Linux. Select it, copy it back, and compare the result. Use sample text for the check.
+
+## Automated security checks
+
+CI scans the committed snapshot with checksum-verified, redacted Gitleaks (not Git history). It parses tracked Python and shell code, runs Ruff's four unsafe-execution checks and ShellCheck error-level diagnostics. CodeQL covers ordinary Python source files and blocks high-severity or error-level results; extended or extensionless scripts are covered by the explicit syntax and Ruff checks, not a complete source audit. Synthetic tests run without hardware. There is no resolved Python package dependency graph for this tool; OS and external source dependencies are outside advisory-audit coverage. No device, installer or live system operation is run. Offline checks include synthetic APK metadata accept/refuse cases and codec transformations; no APK is installed or fetched.

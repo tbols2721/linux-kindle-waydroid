@@ -50,14 +50,20 @@ def check(apk, apksigner, aapt):
     if digests != [AMAZON_CERT_SHA256]:
         raise ValueError("The APK is not signed by Amazon's Kindle certificate")
 
-    badging = run(aapt, "dump", "badging", str(apk)).stdout
+    badge_result = run(aapt, "dump", "badging", str(apk))
+    if badge_result.returncode:
+        raise ValueError("Could not verify APK package metadata")
+    badging = badge_result.stdout
     package = re.search(r"(?m)^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'",
                         badging)
     if not package or package[1] != PACKAGE:
         raise ValueError(f"The APK is not {PACKAGE}")
     abis = re.findall(r"'([^']+)'", (re.search(r"(?m)^native-code:(.*)$", badging) or [""])[0])
 
-    permissions = run(aapt, "dump", "permissions", str(apk)).stdout
+    permission_result = run(aapt, "dump", "permissions", str(apk))
+    if permission_result.returncode:
+        raise ValueError("Could not verify APK permissions")
+    permissions = permission_result.stdout
     if re.search(r"(?m)^permission: (name=')?android\.permission\.", permissions):
         raise ValueError("This is the Fire tablet edition; use the Google Play edition")
     return package[3], package[2], abis

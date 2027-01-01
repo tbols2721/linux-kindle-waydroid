@@ -1,0 +1,54 @@
+name: Offline security checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Scan the tracked snapshot for secrets (redacted)
+        run: bash .github/ci/secret-scan.sh
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.12.23'
+          require-checksums: true
+          enable-cache: false
+      - name: Install shell parser and static analyzer only
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Parse tracked scripts and check unsafe execution patterns
+        run: python3 -B .github/ci/check-source.py
+      - name: Run synthetic tests (no hardware or installer)
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Verify static analyzer thresholds
+        run: python3 -B .github/ci/test-sarif.py
+  static:
+    name: CodeQL source analysis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: python
+          build-mode: none
+          tools: linked
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/codeql-results
+          upload: never
+          upload-database: false
+      - name: Reject high-severity or error-level findings
+        run: python3 -B .github/ci/check-sarif.py "$RUNNER_TEMP/codeql-results"
