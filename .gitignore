@@ -13,3 +13,15 @@
 !/allow-docker-forwarding.sh
 !/install-arm-translation.sh
 !/install-kindle-apk.py
+!/.github/
+!/.github/ci/
+!/.github/ci/check-source.py
+!/.github/ci/secret-scan.sh
+!/.github/ci/check-sarif.py
+!/.github/ci/test-sarif.py
+!/.github/dependabot.yml
+!/.github/workflows/
+!/.github/workflows/security.yml
+!/tests/
+!/tests/test_offline_helpers.py
+!/AGENTS.md
