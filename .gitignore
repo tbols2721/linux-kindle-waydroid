@@ -25,3 +25,5 @@
 !/tests/
 !/tests/test_offline_helpers.py
 !/AGENTS.md
+
+!/PIPELINE.md
