@@ -84,10 +84,24 @@ if ! flock -n 9; then
     exit 0
 fi
 
-if waydroid status | grep -Eq '^Session:[[:space:]]+RUNNING'; then
-    echo "Close the other Waydroid session before starting the reader." >&2
+# Do not trust the CLI's STOPPED fallback on a D-Bus failure. A successful
+# read-only query to the already-running manager must explicitly establish
+# that there is no existing session.
+if ! status=$(timeout -k 1 3 /usr/bin/python3 "$project/waydroid_session_status.py"); then
+    echo "Could not check Waydroid status. The reader was not started." >&2
     exit 1
 fi
+case "$status" in
+    EMPTY) ;;
+    PRESENT)
+        echo "Close the other Waydroid session before starting the reader." >&2
+        exit 1
+        ;;
+    *)
+        echo "Could not check Waydroid status. The reader was not started." >&2
+        exit 1
+        ;;
+esac
 
 viewer="$project/kindle-android-viewer.py"
 # Start both displays at the saved size. The viewer updates them after a resize.
