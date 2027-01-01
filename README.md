@@ -133,3 +133,20 @@ With the reader open on your X11 desktop, run `./check-reader-resize.py`. This l
 ## Automated security checks
 
 CI scans the committed snapshot with checksum-verified, redacted Gitleaks (not Git history). It parses tracked Python and shell code, runs Ruff's four unsafe-execution checks and ShellCheck error-level diagnostics. CodeQL covers ordinary Python source files and blocks high-severity or error-level results; extended or extensionless scripts are covered by the explicit syntax and Ruff checks, not a complete source audit. Synthetic tests run without hardware. There is no resolved Python package dependency graph for this tool; OS and external source dependencies are outside advisory-audit coverage. No device, installer or live system operation is run. Offline checks include synthetic APK metadata accept/refuse cases and codec transformations; no APK is installed or fetched.
+
+
+The new-reader preflight uses the existing Waydroid container manager's
+read-only D-Bus GetSession reply, rather than the CLI status command's
+STOPPED fallback on failed D-Bus access. The installed Waydroid upstream
+[session contract](https://github.com/waydroid/waydroid/blob/main/tools/actions/container_manager.py)
+and [IPC definition](https://github.com/waydroid/waydroid/blob/main/tools/helpers/ipc.py)
+support this approach. The helper uses python3-dbus (already required by
+Waydroid) and [the D-Bus Python interface](https://dbus.freedesktop.org/doc/dbus-python/dbus.bus.html)
+to resolve the already-existing root-owned service without activating it.
+Only a successful, well-formed empty session reply admits a new reader.
+Service absence, denial, timeout, malformed reply and ownership change stop
+the launch. No session details are logged. This is a preflight check, not a
+global reservation of the container; concurrent external launches remain
+outside the local launcher lock. The existing-session recovery path is unchanged.
+The synthetic preflight tests run through CI; real Waydroid validation of
+this change still requires a separately authorized disposable environment.
