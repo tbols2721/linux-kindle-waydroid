@@ -84,7 +84,11 @@ if ! flock -n 9; then
     exit 0
 fi
 
-if waydroid status | grep -Eq '^Session:[[:space:]]+RUNNING'; then
+if ! status=$(timeout -k 1 3 waydroid status); then
+    echo "Could not check Waydroid status. The reader was not started." >&2
+    exit 1
+fi
+if grep -Eq '^Session:[[:space:]]+RUNNING' <<< "$status"; then
     echo "Close the other Waydroid session before starting the reader." >&2
     exit 1
 fi
