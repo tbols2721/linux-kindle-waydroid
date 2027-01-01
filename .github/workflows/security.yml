@@ -32,6 +32,9 @@ jobs:
         run: python3 -B .github/ci/test-sarif.py
   static:
     name: CodeQL source analysis
+    # Scan the full configured source scope, not just the PR diff.
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
